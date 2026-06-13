@@ -1,0 +1,109 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: daily_digest
+      POSTGRES_USER: daily_digest
+      POSTGRES_PASSWORD: daily_digest
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U daily_digest -d daily_digest"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    command: python -m scripts.init_db
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seed:
+    build: .
+    command: python -m scripts.seed_sources
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  scheduler:
+    build: .
+    command: python -m app.scheduler --loop
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+      SCHEDULER_INTERVAL_SECONDS: 300
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  crawler_worker:
+    build: .
+    command: rq worker crawler_queue --url redis://redis:6379/0
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  extractor_worker:
+    build: .
+    command: rq worker extractor_queue --url redis://redis:6379/0
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  scorer_worker:
+    build: .
+    command: rq worker scorer_queue --url redis://redis:6379/0
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  digest_worker:
+    build: .
+    command: sh -c "while true; do python -m app.workers.digest; sleep 86400; done"
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+      DIGEST_OUTPUT_DIR: /app/digests
+    volumes:
+      - ./digests:/app/digests
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
