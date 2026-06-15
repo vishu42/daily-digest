@@ -8,6 +8,7 @@ The V1 shape is intentionally simple and production-shaped:
 - Redis/RQ queues dispatch small jobs only: `{ "source_id": ... }` and `{ "article_id": ... }`.
 - Workers are idempotent around DB state and URL dedupe.
 - Article text never moves through queues.
+- Source discovery is optional and controlled by env flags.
 
 ## Project Structure
 
@@ -24,6 +25,7 @@ app/
     crawler.py           # source -> article rows -> extractor jobs
     extractor.py         # article URL -> readable content -> scorer jobs
     scorer.py            # deterministic quality heuristic
+    source_discovery.py  # high-score article -> source candidates -> promoted sources
     digest.py            # daily markdown digest
 migrations/
   001_schema.sql
@@ -41,7 +43,7 @@ scripts/
 docker compose up --build
 ```
 
-This starts Postgres, Redis, runs the schema migration, loads seed sources, starts the scheduler, and starts the crawler/extractor/scorer workers.
+This starts Postgres, Redis, runs the schema migration, loads seed sources, starts the scheduler, and starts all workers.
 
 Generate a digest manually:
 
@@ -69,6 +71,13 @@ seed source -> scheduler enqueues crawl -> crawler inserts article
 -> extractor extracts text -> scorer scores -> digest generated
 ```
 
+If source discovery is enabled, high-scoring articles also trigger:
+
+```text
+scorer -> source_discovery_queue -> source_discovery_worker
+-> source_candidates -> promoted sources
+```
+
 ## Environment
 
 Defaults are suitable for Compose. For local Python execution, set:
@@ -84,6 +93,34 @@ Optional settings:
 - `HTTP_TIMEOUT_SECONDS`, default `20`
 - `MAX_LINKS_PER_SOURCE`, default `30`
 - `DIGEST_OUTPUT_DIR`, default `digests`
+- `SOURCE_DISCOVERY_ENABLED`, default `false`
+- `SOURCE_AUTO_PROMOTION_ENABLED`, default `true`
+- `SOURCE_DISCOVERY_ARTICLE_SCORE_THRESHOLD`, default `70`
+- `SOURCE_PROMOTION_CONFIDENCE_THRESHOLD`, default `80`
+- `SOURCE_CANDIDATE_STORE_THRESHOLD`, default `40`
+
+## Source Discovery
+
+Source discovery expands the source graph from high-scoring articles. The scorer enqueues `{ "article_id": ... }` for articles with `final_score >= SOURCE_DISCOVERY_ARTICLE_SCORE_THRESHOLD`. The `source_discovery_worker` checks `SOURCE_DISCOVERY_ENABLED` before doing discovery work.
+
+The source discovery worker extracts outbound links from the article HTML, evaluates RSS/Atom feeds and article-rich blog indexes, stores promising rows in `source_candidates`, and promotes high-confidence candidates into `sources`.
+
+Manual modes:
+
+```text
+Discovery off:
+SOURCE_DISCOVERY_ENABLED=false
+
+Discovery on, promotion on:
+SOURCE_DISCOVERY_ENABLED=true
+SOURCE_AUTO_PROMOTION_ENABLED=true
+
+Discovery on, promotion off:
+SOURCE_DISCOVERY_ENABLED=true
+SOURCE_AUTO_PROMOTION_ENABLED=false
+```
+
+V1 is intentionally aggressive: there is no fixed outbound-link cap, no daily discovery cap, and no daily promotion cap. Use `SOURCE_DISCOVERY_ENABLED=false` on `source_discovery_worker` as the kill switch if the graph is growing too noisily.
 
 ## Worker Commands
 
@@ -91,6 +128,7 @@ Optional settings:
 rq worker crawler_queue --url redis://localhost:6379/0
 rq worker extractor_queue --url redis://localhost:6379/0
 rq worker scorer_queue --url redis://localhost:6379/0
+rq worker source_discovery_queue --url redis://localhost:6379/0
 python -m app.scheduler --loop
 python -m app.workers.digest
 ```

@@ -86,6 +86,23 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
       REDIS_URL: redis://redis:6379/0
+      SOURCE_DISCOVERY_ARTICLE_SCORE_THRESHOLD: 70
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  source_discovery_worker:
+    build: .
+    command: rq worker source_discovery_queue --url redis://redis:6379/0
+    environment:
+      DATABASE_URL: postgresql+psycopg://daily_digest:daily_digest@postgres:5432/daily_digest
+      REDIS_URL: redis://redis:6379/0
+      SOURCE_DISCOVERY_ENABLED: "true"
+      SOURCE_AUTO_PROMOTION_ENABLED: "true"
+      SOURCE_PROMOTION_CONFIDENCE_THRESHOLD: 80
+      SOURCE_CANDIDATE_STORE_THRESHOLD: 40
     depends_on:
       seed:
         condition: service_completed_successfully

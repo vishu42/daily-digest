@@ -3,8 +3,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.config import SOURCE_DISCOVERY_ARTICLE_SCORE_THRESHOLD
 from app.db import session_scope
 from app.models import Article, ArticleScore
+from app.queues import source_discovery_queue
+from app.workers.source_discovery import discover_sources_from_article
 
 
 FIRST_HAND_TERMS = (
@@ -88,6 +91,9 @@ def score_article(payload: dict[str, Any]) -> dict[str, int]:
 
         article.status = "SCORED"
         article.last_error = None
+
+        if score_data["final_score"] >= SOURCE_DISCOVERY_ARTICLE_SCORE_THRESHOLD:
+            source_discovery_queue.enqueue(discover_sources_from_article, {"article_id": article.id})
 
     print(f"Scored article_id={article_id}: final_score={score_data['final_score']}")
     return {"article_id": article_id, "scored": 1}

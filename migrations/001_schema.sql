@@ -66,6 +66,23 @@ CREATE TABLE IF NOT EXISTS saved_articles (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS source_candidates (
+    id BIGSERIAL PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL,
+    candidate_type TEXT NOT NULL CHECK (candidate_type IN ('rss', 'blog')),
+    discovered_from_article_id BIGINT REFERENCES articles(id) ON DELETE SET NULL,
+    discovered_from_source_id BIGINT REFERENCES sources(id) ON DELETE SET NULL,
+    discovery_method TEXT NOT NULL,
+    confidence_score INTEGER NOT NULL,
+    reason TEXT,
+    status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'PROMOTED', 'REJECTED', 'FAILED')),
+    last_checked_at TIMESTAMPTZ,
+    last_error TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS idx_sources_due
     ON sources (enabled, last_crawled_at);
 
@@ -77,3 +94,6 @@ CREATE INDEX IF NOT EXISTS idx_articles_discovered_at
 
 CREATE INDEX IF NOT EXISTS idx_article_scores_final_score
     ON article_scores (final_score DESC);
+
+CREATE INDEX IF NOT EXISTS idx_source_candidates_status_score
+    ON source_candidates (status, confidence_score DESC);

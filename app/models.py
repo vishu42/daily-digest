@@ -27,6 +27,7 @@ class Source(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     articles: Mapped[list[Article]] = relationship(back_populates="source")
+    discovered_candidates: Mapped[list[SourceCandidate]] = relationship(back_populates="discovered_from_source")
 
 
 class Article(Base):
@@ -47,6 +48,7 @@ class Article(Base):
     source: Mapped[Source] = relationship(back_populates="articles")
     content: Mapped[ArticleContent | None] = relationship(back_populates="article", uselist=False)
     score: Mapped[ArticleScore | None] = relationship(back_populates="article", uselist=False)
+    discovered_source_candidates: Mapped[list[SourceCandidate]] = relationship(back_populates="discovered_from_article")
 
 
 class ArticleContent(Base):
@@ -97,3 +99,25 @@ class SavedArticle(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     article_id: Mapped[int] = mapped_column(ForeignKey("articles.id", ondelete="CASCADE"), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SourceCandidate(Base):
+    __tablename__ = "source_candidates"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    url: Mapped[str] = mapped_column(Text, unique=True)
+    domain: Mapped[str] = mapped_column(Text)
+    candidate_type: Mapped[str] = mapped_column(Text)
+    discovered_from_article_id: Mapped[int | None] = mapped_column(ForeignKey("articles.id", ondelete="SET NULL"))
+    discovered_from_source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"))
+    discovery_method: Mapped[str] = mapped_column(Text)
+    confidence_score: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="NEW")
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    discovered_from_article: Mapped[Article | None] = relationship(back_populates="discovered_source_candidates")
+    discovered_from_source: Mapped[Source | None] = relationship(back_populates="discovered_candidates")
